@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bram in 3D: De Geheime Notities</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; padding: 10px;
+    background: #e9f4ff; color: #2b3a4a; font-family: system-ui, sans-serif;
+    user-select: none; -webkit-user-select: none; touch-action: manipulation;
+  }
+  h1 { margin: 6px 0; font-size: clamp(18px, 3vw, 26px); }
+  #wrap { position: relative; width: min(100%, 800px); }
+  canvas {
+    width: 100%; height: auto; display: block; border-radius: 14px;
+    box-shadow: 0 6px 20px rgba(0,0,0,.2); background: #000;
+  }
+  #hud {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 8px; margin: 8px 0; flex-wrap: wrap; font-weight: bold;
+  }
+  .pill { background: #fff; padding: 6px 12px; border-radius: 20px; box-shadow: 0 2px 6px rgba(0,0,0,.1); }
+  button {
+    font: inherit; font-weight: bold; border: none; border-radius: 12px;
+    padding: 10px 18px; background: #ffb703; color: #2b3a4a; cursor: pointer;
+    box-shadow: 0 4px 0 #d99a00;
+  }
+  button:active { transform: translateY(3px); box-shadow: 0 1px 0 #d99a00; }
+  #overlay {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center;
+    background: rgba(233,244,255,.95); border-radius: 14px; padding: 20px;
+  }
+  #overlay.hidden { display: none; }
+  #overlay h2 { margin: 0 0 10px; }
+  #overlay p { max-width: 480px; line-height: 1.5; }
+  .hint { font-size: 16px; min-height: 26px; text-align: center; margin: 6px 0; font-weight: bold; }
+  #controlsBox { display: flex; flex-direction: column; align-items: center; }
+  #dpad {
+    display: grid; grid-template-columns: repeat(3, 64px); gap: 6px;
+    grid-template-areas: ". fwd ." "tl back tr"; margin-top: 6px;
+  }
+  #dpad button { padding: 12px 0; font-size: 20px; box-shadow: 0 3px 0 #d99a00; }
+  [data-k="fwd"] { grid-area: fwd; }
+  [data-k="back"] { grid-area: back; }
+  [data-k="tl"] { grid-area: tl; }
+  [data-k="tr"] { grid-area: tr; }
+  .small { font-size: 14px; opacity: .8; text-align: center; }
+</style>
+</head>
+<body>
+<h1>🎒 Bram in 3D: De Geheime Notities</h1>
+
+<div id="wrap">
+  <div id="hud">
+    <span class="pill">📝 <span id="notes">0</span> / 5</span>
+    <span class="pill">🏫 Level <span id="lvl">1</span>/10: <span id="lvlName"></span></span>
+    <span class="pill">⏱️ <span id="time">3:00</span></span>
+    <span>
+      <button id="pauseBtn">⏸ Pauze</button>
+      <button id="restartBtn">🔄 Opnieuw</button>
+    </span>
+  </div>
+  <canvas id="game" width="800" height="500"></canvas>
+  <div id="overlay">
+    <h2 id="ovTitle"></h2>
+    <p id="ovText"></p>
+    <button id="ovBtn">Start</button>
+  </div>
+</div>
+
+<p class="hint" id="hint"></p>
+
+<div id="controlsBox">
+  <div id="dpad">
+    <button data-k="fwd">▲</button>
+    <button data-k="tl">◀</button>
+    <button data-k="back">▼</button>
+    <button data-k="tr">▶</button>
+  </div>
+  <p class="small">Pijltjes: ▲▼ lopen, ◀▶ draaien · WASD: W/S lopen, A/D opzij · P of Esc = pauze</p>
+</div>
+
+<script>
+const W = 800, H = 500, MW = 21, MH = 21, FOV = 0.66;
+const $ = id => document.getElementById(id);
+const canvas = $('game'), ctx = canvas.getContext('2d');
+
+/* ---------- Levels: namen, kleuren, tijd, bewakers ---------- */
+const NAMES = ['Het eerste lokaal','De gang','Het lab','De bibliotheek','De gymzaal',
+               'De kantine','De tuin','Het dak','De kelder','De grote zaal'];
+const PALS = [
+  { ceil:[200,225,250], floor:[232,216,184], walls:[[150,175,205],[135,160,195],[165,190,220]] },
+  { ceil:[215,245,220], floor:[190,230,200], walls:[[120,180,140],[105,165,125],[135,195,155]] },
+  { ceil:[220,235,255], floor:[200,215,240], walls:[[100,140,200],[90,125,185],[115,155,215]] },
+  { ceil:[240,220,255], floor:[220,200,240], walls:[[170,130,200],[150,115,185],[185,150,215]] },
+  { ceil:[255,235,215], floor:[245,200,170], walls:[[220,140,100],[200,125,90],[235,160,120]] },
+  { ceil:[255,250,210], floor:[250,235,170], walls:[[210,180,80],[190,160,70],[225,198,95]] },
+  { ceil:[215,240,250], floor:[205,235,215], walls:[[90,150,120],[80,135,108],[100,165,135]] },
+  { ceil:[205,225,245], floor:[225,235,245], walls:[[80,125,175],[70,110,160],[95,140,190]] },
+  { ceil:[225,225,225], floor:[200,200,205], walls:[[110,110,125],[98,98,112],[122,122,138]] },
+  { ceil:[255,215,235], floor:[250,200,225], walls:[[190,80,130],[170,70,115],[205,95,145]] }
+];
+const LEVELS = NAMES.map((name, i) => ({
+  name, pal: PALS[i],
+  time: 180 - i * 10,
+  guards: 1 + Math.floor(i / 3),
+  gspeed: 0.8 + i * 0.12
+}));
+
+const held = { fwd:false, back:false, tl:false, tr:false, sl:false, sr:false };
+const KM = { arrowup:'fwd', w:'fwd', arrowdown:'back', s:'back',
+             arrowleft:'tl', arrowright:'tr', a:'sl', d:'sr' };
+
+let level = 0, state = 'menu', map, notes, exit, guards, player;
+let timeLeft, bubble = '', bubbleT = 0, ovAction = null, audioCtx = null, last = 0;
+const zBuf = new Float32Array(W);
+
+/* ---------- Willekeurig maar herhaalbaar doolhof ---------- */
+function rng(seed) {
+  return () => {
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+function genMaze(seed) {
+  const rnd = rng(seed);
+  const g = Array.from({ length: MH }, () => Array(MW).fill(1));
+  g[1][1] = 0;
+  const st = [[1, 1]];
+  while (st.length) {
+    const [x, y] = st[st.length - 1];
+    const opts = [[2,0],[-2,0],[0,2],[0,-2]].filter(([dx, dy]) => {
+      const nx = x + dx, ny = y + dy;
+      return nx > 0 && ny > 0 && nx < MW - 1 && ny < MH - 1 && g[ny][nx] === 1;
+    });
+    if (!opts.length) { st.pop(); continue; }
+    const [dx, dy] = opts[Math.floor(rnd() * opts.length)];
+    g[y + dy / 2][x + dx / 2] = 0;
+    g[y + dy][x + dx] = 0;
+    st.push([x + dx, y + dy]);
+  }
+  // Extra openingen, zodat er rondjes ontstaan
+  for (let i = 0; i < 50; i++) {
+    const x = 1 + Math.floor(rnd() * (MW - 2)), y = 1 + Math.floor(rnd() * (MH - 2));
+    if (g[y][x] !== 1) continue;
+    const horiz = g[y][x-1] === 0 && g[y][x+1] === 0;
+    const vert = g[y-1][x] === 0 && g[y+1][x] === 0;
+    if (horiz || vert) g[y][x] = 0;
+  }
+  return { g, rnd };
+}
+
+function bfs(g, sx, sy) {
+  const d = Array.from({ length: MH }, () => Array(MW).fill(-1));
+  const q = [[sx, sy]];
+  d[sy][sx] = 0;
+  for (let i = 0; i < q.length; i++) {
+    const [x, y] = q[i];
+    for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      const nx = x + dx, ny = y + dy;
+      if (nx >= 0 && ny >= 0 && nx < MW && ny < MH && g[ny][nx] === 0 && d[ny][nx] < 0) {
+        d[ny][nx] = d[y][x] + 1;
+        q.push([nx, ny]);
+      }
+    }
+  }
+  return d;
+}
+
+/* ---------- Bewakers lopen rustig van vakje naar vakje ---------- */
+function pickNext(gd) {
+  const opts = [[1,0],[-1,0],[0,1],[0,-1]]
+    .map(([dx, dy]) => [gd.cx + dx, gd.cy + dy])
+    .filter(([x, y]) => x >= 0 && y >= 0 && x < MW && y < MH && map[y][x] === 0);
+  let pick = opts.filter(([x, y]) => !(x === gd.px && y === gd.py));
+  if (!pick.length) pick = opts;
+  const [tx, ty] = pick[Math.floor(Math.random() * pick.length)];
+  gd.tx = tx; gd.ty = ty;
+}
+
+function stepGuard(gd, dt) {
+  if (gd.wait > 0) { gd.wait -= dt; return; }
+  const tx = gd.tx + 0.5, ty = gd.ty + 0.5;
+  const dx = tx - gd.x, dy = ty - gd.y, d = Math.hypot(dx, dy), s = gd.speed * dt;
+  if (d <= s) {
+    gd.px = gd.cx; gd.py = gd.cy;
+    gd.cx = gd.tx; gd.cy = gd.ty;
+    gd.x = tx; gd.y = ty;
+    pickNext(gd);
+  } else {
+    gd.x += dx / d * s; gd.y += dy / d * s;
+  }
+}
+
+/* ---------- Level opzetten ---------- */
+function setupLevel(i) {
+  level = i;
+  const L = LEVELS[i];
+  const { g, rnd } = genMaze(i * 97 + 13);
+  map = g;
+  const dist = bfs(g, 1, 1);
+
+  const cells = [];
+  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++)
+    if (g[y][x] === 0) cells.push({ x, y, d: dist[y][x] });
+
+  const shuffle = a => {
+    for (let k = a.length - 1; k > 0; k--) {
+      const j = Math.floor(rnd() * (k + 1));
+      [a[k], a[j]] = [a[j], a[k]];
+    }
+    return a;
+  };
+
+  const byFar = [...cells].sort((a, b) => b.d - a.d);
+  exit = { x: byFar[0].x, y: byFar[0].y };
+
+  const pool = shuffle(cells.filter(c => c.d >= 4 && !(c.x === exit.x && c.y === exit.y)));
+  notes = pool.slice(0, 5).map(c => ({ x: c.x, y: c.y, got: false }));
+
+  const gp = shuffle(cells.filter(c => c.d >= 8));
+  guards = gp.slice(0, L.guards).map(c => {
+    const gd = { cx: c.x, cy: c.y, px: -1, py: -1, tx: c.x, ty: c.y,
+                 x: c.x + 0.5, y: c.y + 0.5, speed: L.gspeed, wait: 0 };
+    pickNext(gd);
+    return gd;
+  });
+
+  player = { x: 1.5, y: 1.5, a: 0, stun: 0 };
+  timeLeft = L.time;
+  bubbleT = 0;
+  $('lvl').textContent = i + 1;
+  $('lvlName').textContent = L.name;
+  updateHud();
+}
+
+function collected() { return notes.filter(n => n.got).length; }
+
+/* ---------- Geluid (WebAudio, geen bestanden) ---------- */
+function ensureAudio() {
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) audioCtx = new AC();
+  }
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+}
+function beep(freq, dur = 0.15, vol = 0.12, type = 'square', delay = 0) {
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime + delay;
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audioCtx.destination);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+
+/* ---------- Schermen en staten ---------- */
+function showOverlay(title, text, btn, action) {
+  $('ovTitle').textContent = title;
+  $('ovText').textContent = text;
+  $('ovBtn').textContent = btn;
+  ovAction = action;
+  $('overlay').classList.remove('hidden');
+}
+function hideOverlay() { $('overlay').classList.add('hidden'); }
+
+function loadLevel(i) {
+  ensureAudio();
+  setupLevel(i);
+  state = 'play';
+  hideOverlay();
+  say(`Level ${i + 1}: ${LEVELS[i].name}. Veel succes!`, 3);
+}
+
+function togglePause() {
+  if (state === 'play') {
+    state = 'pause';
+    showOverlay('⏸ Pauze', 'Even rust nemen. Druk op P of Esc om verder te gaan.', 'Verder', togglePause);
+  } else if (state === 'pause') {
+    state = 'play';
+    hideOverlay();
+  }
+}
+
+function finishLevel() {
+  beep(523, .2, .1, 'triangle'); beep(659, .2, .1, 'triangle', .15); beep(784, .35, .1, 'triangle', .3);
+  if (level < LEVELS.length - 1) {
+    state = 'levelWin';
+    showOverlay(`🏆 Level ${level + 1} gehaald!`,
+      `Super! Je hebt alle 5 notities in "${LEVELS[level].name}" gevonden. Volgende stop: level ${level + 2}.`,
+      `Naar level ${level + 2}`, () => loadLevel(level + 1));
+  } else {
+    state = 'win';
+    showOverlay('🎉 Alle 10 levels gehaald!',
+      'Bram heeft alle geheime notities gevonden en is op tijd bij de UIT-deur. Wat een held!',
+      'Opnieuw vanaf level 1', () => loadLevel(0));
+  }
+}
+
+function loseLevel() {
+  state = 'lose';
+  beep(392, .25, .08, 'sine'); beep(330, .25, .08, 'sine', .25); beep(262, .45, .08, 'sine', .5);
+  showOverlay('🔔 De bel ging!',
+    'Je was net iets te laat. Geen zorgen, de notities wachten nog op je. Probeer dit level nog eens!',
+    'Opnieuw proberen', () => loadLevel(level));
+}
+
+function say(text, secs = 2.5) { bubble = text; bubbleT = secs; }
+
+/* ---------- Beweging en botsingen ---------- */
+function openAt(x, y) {
+  const cx = Math.floor(x), cy = Math.floor(y);
+  return cx >= 0 && cy >= 0 && cx < MW && cy < MH && map[cy][cx] === 0;
+}
+function canStand(x, y) {
+  const r = 0.22;
+  return openAt(x - r, y - r) && openAt(x + r, y - r) && openAt(x - r, y + r) && openAt(x + r, y + r);
+}
+
+function compassText() {
+  const p = player, left = notes.filter(n => !n.got);
+  let tx, ty, label;
+  if (left.length) {
+    let best = left[0], bd = Infinity;
+    for (const n of left) {
+      const d = Math.hypot(n.x + 0.5 - p.x, n.y + 0.5 - p.y);
+      if (d < bd) { bd = d; best = n; }
+    }
+    tx = best.x + 0.5; ty = best.y + 0.5; label = 'de dichtstbijzijnde notitie';
+  } else {
+    tx = exit.x + 0.5; ty = exit.y + 0.5; label = 'de groene UIT-deur';
+  }
+  let rel = Math.atan2(ty - p.y, tx - p.x) - p.a;
+  rel = Math.atan2(Math.sin(rel), Math.cos(rel));
+  const dist = Math.round(Math.hypot(tx - p.x, ty - p.y));
+  let dir;
+  if (Math.abs(rel) < 0.25) dir = 'recht voor je';
+  else if (Math.abs(rel) > 2.6) dir = 'achter je';
+  else dir = rel > 0 ? 'rechts van je' : 'links van je';
+  return `Tip: ${label} ligt ${dir} (ongeveer ${dist} stappen).`;
+}
+
+function update(dt) {
+  timeLeft -= dt;
+  if (timeLeft <= 0) { timeLeft = 0; updateHud(); loseLevel(); return; }
+
+  const p = player;
+  if (p.stun > 0) {
+    p.stun -= dt;
+  } else {
+    if (held.tl) p.a -= 2.2 * dt;
+    if (held.tr) p.a += 2.2 * dt;
+    const dX = Math.cos(p.a), dY = Math.sin(p.a);
+    const f = (held.fwd ? 1 : 0) - (held.back ? 1 : 0);
+    const s = (held.sr ? 1 : 0) - (held.sl ? 1 : 0);
+    let mx = dX * f - dY * s, my = dY * f + dX * s;
+    const len = Math.hypot(mx, my);
+    if (len > 0) {
+      mx /= len; my /= len;
+      const st = 3.2 * dt;
+      if (canStand(p.x + mx * st, p.y)) p.x += mx * st;
+      if (canStand(p.x, p.y + my * st)) p.y += my * st;
+    }
+  }
+
+  for (const g of guards) {
+    stepGuard(g, dt);
+    if (p.stun <= 0 && Math.hypot(p.x - g.x, p.y - g.y) < 0.6) {
+      p.stun = 1.5; g.wait = 1.0;
+      beep(330, .2, .08, 'sine'); beep(247, .3, .08, 'sine', .2);
+      say('Oeps! Meneer Kwispel zegt: "Hup, even bijkomen!"');
+    }
+  }
+
+  for (const n of notes) {
+    if (!n.got && Math.hypot(p.x - (n.x + 0.5), p.y - (n.y + 0.5)) < 0.55) {
+      n.got = true;
+      beep(880, .12); beep(1320, .18, .12, 'square', .1);
+      say(`Notitie ${collected()} van 5 gevonden!`);
+    }
+  }
+
+  if (Math.hypot(p.x - (exit.x + 0.5), p.y - (exit.y + 0.5)) < 0.6) {
+    if (collected() === 5) finishLevel();
+    else if (bubbleT <= 0) say(`Nog ${5 - collected()} notitie(s) te gaan!`);
+  }
+
+  if (bubbleT > 0) bubbleT -= dt;
+  updateHud();
+}
+
+function updateHud() {
+  $('notes').textContent = collected();
+  const s = Math.ceil(timeLeft);
+  $('time').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  $('time').parentElement.style.color = s <= 30 ? '#d62828' : '#2b3a4a';
+  if (notes && player && exit) $('hint').textContent = compassText();
+}
+
+/* ---------- 3D-tekenen (raycasting) ---------- */
+function rgbA(c, f = 1) { return `rgb(${c[0] * f | 0},${c[1] * f | 0},${c[2] * f | 0})`; }
+
+function drawNote() {
+  ctx.fillStyle = '#fff7a1'; ctx.strokeStyle = '#d4a800'; ctx.lineWidth = 0.08;
+  ctx.fillRect(-0.5, -0.7, 1, 1.4); ctx.strokeRect(-0.5, -0.7, 1, 1.4);
+  ctx.fillStyle = '#b58900';
+  for (let i = 0; i < 4; i++) ctx.fillRect(-0.35, -0.45 + i * 0.3, 0.7, 0.07);
+}
+
+function drawExit() {
+  ctx.fillStyle = '#43a047'; ctx.fillRect(-0.9, -0.5, 1.8, 1.0);
+  ctx.fillStyle = '#2e7d32'; ctx.fillRect(-0.9, -0.5, 1.8, 0.12);
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 0.42px system-ui, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('UIT', 0, 0.02);
+}
+
+function drawGuard() {
+  ctx.fillStyle = '#4f7fb0'; ctx.fillRect(-0.42, -0.05, 0.84, 0.95);
+  ctx.fillStyle = '#f3c9a5';
+  ctx.beginPath(); ctx.arc(0, -0.45, 0.38, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#2d3e50'; ctx.fillRect(-0.42, -0.8, 0.84, 0.22);
+  ctx.fillStyle = '#2b3a4a';
+  ctx.beginPath(); ctx.arc(-0.14, -0.45, 0.05, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(0.14, -0.45, 0.05, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#2b3a4a'; ctx.lineWidth = 0.05;
+  ctx.beginPath(); ctx.arc(0, -0.38, 0.18, 0.2, Math.PI - 0.2); ctx.stroke();
+  ctx.fillStyle = '#ffc233';
+  ctx.beginPath(); ctx.arc(0.32, 0.2, 0.09, 0, Math.PI * 2); ctx.fill();
+}
+
+function draw(now) {
+  const L = LEVELS[level], p = player;
+  const dX = Math.cos(p.a), dY = Math.sin(p.a);
+  const plX = -dY * FOV, plY = dX * FOV;
+
+  // Plafond en vloer
+  ctx.fillStyle = rgbA(L.pal.ceil);
+  ctx.fillRect(0, 0, W, H / 2);
+  const fg = ctx.createLinearGradient(0, H / 2, 0, H);
+  fg.addColorStop(0, rgbA(L.pal.floor, 0.65));
+  fg.addColorStop(1, rgbA(L.pal.floor, 1));
+  ctx.fillStyle = fg;
+  ctx.fillRect(0, H / 2, W, H / 2);
+
+  // Muren
+  for (let x = 0; x < W; x += 2) {
+    const cam = 2 * x / W - 1;
+    const rdx = dX + plX * cam, rdy = dY + plY * cam;
+    let mx = Math.floor(p.x), my = Math.floor(p.y);
+    const ddx = Math.abs(1 / rdx), ddy = Math.abs(1 / rdy);
+    const stepX = rdx < 0 ? -1 : 1, stepY = rdy < 0 ? -1 : 1;
+    let sdx = rdx < 0 ? (p.x - mx) * ddx : (mx + 1 - p.x) * ddx;
+    let sdy = rdy < 0 ? (p.y - my) * ddy : (my + 1 - p.y) * ddy;
+    let side = 0, hit = false, guard = 0;
+    while (!hit && guard++ < 100) {
+      if (sdx < sdy) { sdx += ddx; mx += stepX; side = 0; }
+      else { sdy += ddy; my += stepY; side = 1; }
+      if (mx < 0 || my < 0 || mx >= MW || my >= MH || map[my][mx] === 1) hit = true;
+    }
+    const perp = side === 0 ? (mx - p.x + (1 - stepX) / 2) / rdx : (my - p.y + (1 - stepY) / 2) / rdy;
+    const lh = H / Math.max(perp, 0.01);
+    const top = H / 2 - lh / 2;
+    let wx = side === 0 ? p.y + perp * rdy : p.x + perp * rdx;
+    wx -= Math.floor(wx);
+    const base = L.pal.walls[(mx * 3 + my * 5 + 9) % 3];
+    let f = Math.max(0.3, Math.min(1, 1.25 - perp / 9));
+    if (side) f *= 0.78;
+    ctx.fillStyle = rgbA(base, f);
+    ctx.fillRect(x, top, 2, lh);
+    if (wx < 0.05 || wx > 0.95) {       // voegen tussen de tegels
+      ctx.fillStyle = rgbA(base, f * 0.7);
+      ctx.fillRect(x, top, 2, lh);
+    }
+    zBuf[x] = perp; zBuf[x + 1] = perp;
+  }
+
+  // Figuurtjes en voorwerpen als sprites (verder weg eerst)
+  const sprites = [];
+  for (const n of notes) if (!n.got) sprites.push({ x: n.x + 0.5, y: n.y + 0.5, kind: 'note' });
+  sprites.push({ x: exit.x + 0.5, y: exit.y + 0.5, kind: 'exit' });
+  for (const g of guards) sprites.push({ x: g.x, y: g.y, kind: 'guard' });
+  const d2 = s => (s.x - p.x) ** 2 + (s.y - p.y) ** 2;
+  sprites.sort((a, b) => d2(b) - d2(a));
+
+  for (const s of sprites) {
+    const sx = s.x - p.x, sy = s.y - p.y;
+    const inv = 1 / (plX * dY - dX * plY);
+    const tx = inv * (dY * sx - dX * sy);
+    const ty = inv * (-plY * sx + plX * sy);
+    if (ty < 0.2) continue;
+    const scr = W / 2 * (1 + tx / ty);
+    const col = Math.floor(scr);
+    if (col < 0 || col >= W || zBuf[col] < ty) continue;
+    const scale = s.kind === 'note' ? 0.6 : s.kind === 'exit' ? 0.9 : 1.0;
+    const sz = H / ty * scale;
+    const bob = s.kind === 'note' ? Math.sin(now / 300 + s.x * 3) * 8 : 0;
+    ctx.save();
+    ctx.translate(scr, H / 2 + bob);
+    ctx.scale(sz / 2, sz / 2);
+    if (s.kind === 'note') drawNote();
+    else if (s.kind === 'exit') drawExit();
+    else drawGuard();
+    ctx.restore();
+  }
+
+  // Praatbel
+  if (bubbleT > 0 && bubble) {
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    const w = ctx.measureText(bubble).width + 24;
+    const x = (W - w) / 2;
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#2b3a4a'; ctx.lineWidth = 2;
+    ctx.fillRect(x, 8, w, 30); ctx.strokeRect(x, 8, w, 30);
+    ctx.fillStyle = '#2b3a4a'; ctx.textAlign = 'center';
+    ctx.fillText(bubble, W / 2, 29);
+    ctx.textAlign = 'left';
+  }
+
+  // Stun-effect: rood randje
+  if (p.stun > 0) {
+    ctx.strokeStyle = 'rgba(214,40,40,.6)'; ctx.lineWidth = 12;
+    ctx.strokeRect(6, 6, W - 12, H - 12);
+  }
+}
+
+/* ---------- Invoer ---------- */
+window.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (KM[k]) { held[KM[k]] = true; e.preventDefault(); }
+  else if (k === 'p' || k === 'escape') { if (state === 'play' || state === 'pause') togglePause(); }
+  else if (k === 'enter') { if (!$('overlay').classList.contains('hidden') && ovAction) ovAction(); }
+});
+window.addEventListener('keyup', e => {
+  const k = e.key.toLowerCase();
+  if (KM[k]) held[KM[k]] = false;
+});
+window.addEventListener('blur', () => { for (const d in held) held[d] = false; });
+
+document.querySelectorAll('[data-k]').forEach(b => {
+  const d = b.dataset.k;
+  b.addEventListener('pointerdown', e => { e.preventDefault(); ensureAudio(); held[d] = true; });
+  const off = () => { held[d] = false; };
+  b.addEventListener('pointerup', off);
+  b.addEventListener('pointerleave', off);
+  b.addEventListener('pointercancel', off);
+});
+
+$('ovBtn').onclick = () => { if (ovAction) ovAction(); };
+$('pauseBtn').onclick = togglePause;
+$('restartBtn').onclick = () => loadLevel(level);
+
+/* ---------- Hoofdlus ---------- */
+function loop(ts) {
+  const dt = Math.min((ts - last) / 1000, 0.05);
+  last = ts;
+  if (state === 'play') update(dt);
+  draw(ts);
+  requestAnimationFrame(loop);
+}
+
+setupLevel(0);
+state = 'menu';
+showOverlay(
+  '🎒 Bram in 3D',
+  'Loop door de school in 3D! Bram moet in elk level 5 geheime notities vinden en de groene UIT-deur bereiken voordat de bel gaat. Met ▲▼ loop je, met ◀▶ draai je. De tip onder het spel wijst je de weg. Meneer Kwispel loopt rond met zijn fluitje; raak hem aan en je moet even wachten.',
+  'Start',
+  () => loadLevel(0)
+);
+requestAnimationFrame(ts => { last = ts; loop(ts); });
+</script>
+</body>
+</html>
