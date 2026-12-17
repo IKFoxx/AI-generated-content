@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <title>Capybara Café Empire</title>
+    <meta name="claude:search" content="A cozy browser game that mixes a clicker with a restaurant tycoon. Boop a big capybara in a riverside hot spring for coins, then run a three-quarter top-down café where capybara guests order, eat and pay while staff cook and serve. Warm browns, cream and sage cartoon art. An idle and incremental game like a café management sim." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cellipse cx='30' cy='40' rx='24' ry='16' fill='%238a5a33'/%3E%3Crect x='36' y='16' width='22' height='24' rx='10' fill='%238a5a33'/%3E%3Ccircle cx='46' cy='14' r='7' fill='%23f2a65a'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app">
+      <header id="hud" aria-label="Status"></header>
+      <main id="stage">
+        <div id="game" aria-hidden="true"></div>
+        <div id="overlay-layer"></div>
+        <aside id="drawer" aria-label="Panel"></aside>
+      </main>
+      <nav id="nav" aria-label="Main navigation"></nav>
+    </div>
+    <div id="toasts" role="status" aria-live="polite"></div>
+    <div id="modal-root"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
